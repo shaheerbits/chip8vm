@@ -10,13 +10,40 @@ const stack_depth = 16;
 const key_count = 16;
 const display_width = 64;
 const display_height = 32;
+const fontset_size = 80;
+
+pub const fontset = [fontset_size]u8{
+    0xF0, 0x90, 0x90, 0x90, 0xF0, // 0
+    0x20, 0x60, 0x20, 0x20, 0x70, // 1
+    0xF0, 0x10, 0xF0, 0x80, 0xF0, // 2
+    0xF0, 0x10, 0xF0, 0x10, 0xF0, // 3
+    0x90, 0x90, 0xF0, 0x10, 0x10, // 4
+    0xF0, 0x80, 0xF0, 0x10, 0xF0, // 5
+    0xF0, 0x80, 0xF0, 0x90, 0xF0, // 6
+    0xF0, 0x10, 0x20, 0x40, 0x40, // 7
+    0xF0, 0x90, 0xF0, 0x90, 0xF0, // 8
+    0xF0, 0x90, 0xF0, 0x10, 0xF0, // 9
+    0xF0, 0x90, 0xF0, 0x90, 0x90, // A
+    0xE0, 0x90, 0xE0, 0x90, 0xE0, // B
+    0xF0, 0x80, 0x80, 0x80, 0xF0, // C
+    0xE0, 0x90, 0x90, 0x90, 0xE0, // D
+    0xF0, 0x80, 0xF0, 0x80, 0xF0, // E
+    0xF0, 0x80, 0xF0, 0x80, 0x80, // F
+};
+
+const Nibbles = struct {
+    n0: u4,
+    n1: u4,
+    n2: u4,
+    n3: u4,
+};
 
 /// Chip8 main struct
 const Chip8 = struct {
     /// 4KB RAM (0x000 to 0xFFF)
     memory: [mem_size]u8 = @splat(0),
     v: [register_count]u8 = @splat(0),
-    I: u16 = 0,
+    i: u16 = 0,
     pc: u16 = start_address,
     stack: [stack_depth]u16 = @splat(0),
     sp: u8 = 0,
@@ -26,11 +53,31 @@ const Chip8 = struct {
     display: [display_width * display_height]bool = @splat(false),
 
     pub fn new() Chip8 {
-        const chip8: Chip8 = .{};
+        var chip8: Chip8 = .{};
+        @memcpy(chip8.memory[0x050..(0x050 + fontset_size)], &fontset);
         return chip8;
     }
 
+    pub fn reset(self: *Chip8) void {
+        self.* = .{
+            .memory = @splat(0),
+            .delay_timer = 0,
+            .sound_timer = 0,
+            .i = 0,
+            .v = @splat(0),
+            .pc = start_address,
+            .stack = @splat(0),
+            .sp = 0,
+            .keypad = @splat(false),
+            .display = @splat(false),
+        };
+
+        @memcpy(self.memory[0x050..(0x050 + fontset_size)], &fontset);
+    }
+
     pub fn loadROM(self: *Chip8, io: Io, file_path: []const u8) !void {
+        self.reset();
+
         const rom_file = try Dir.cwd().openFile(io, file_path, .{});
         defer rom_file.close(io);
 
@@ -38,19 +85,59 @@ const Chip8 = struct {
 
         const max_permitted_rom_size = self.memory.len - start_address;
         if (rom_length == 0 or rom_length > max_permitted_rom_size) {
-            return error.ROMSizeExceedsMemory;
+            return error.InvalidROMSize;
         }
 
         var file_reader = rom_file.reader(io, &.{});
         try file_reader.interface.readSliceAll(
             self.memory[start_address..(start_address + rom_length)],
         );
+    }
 
-        self.pc = start_address;
+    pub fn fetchOpcode(self: *Chip8) !u16 {
+        if (self.pc >= mem_size - 1) return error.InvalidMemoryAccess;
+        const opcode_start = self.memory[self.pc];
+        const opcode_end = self.memory[self.pc + 1];
+        const opcode: u16 = (@as(u16, opcode_start) << 8) | opcode_end;
+        self.pc += 2;
+        return opcode;
+    }
+
+    pub fn decodeOpcode(opcode: u16) Nibbles {
+        const nibbles: Nibbles = .{
+            .n0 = @intCast((opcode & 0xF000) >> 12),
+            .n1 = @intCast((opcode & 0x0F00) >> 8),
+            .n2 = @intCast((opcode & 0x00F0) >> 4),
+            .n3 = @intCast(opcode & 0x000F),
+        };
+
+        return nibbles;
+    }
+
+    pub fn executeOpcode(self: *Chip8, opcode: u16) !void {
+        const nibbles = Chip8.decodeOpcode(opcode);
+
+        switch (nibbles.n0) {
+            0x6 => {
+                self.v[nibbles.n1] = (nibbles.n2 << 4) | nibbles.n3;
+            },
+            else => {
+                return error.UnknownOpcode;
+            },
+        }
     }
 };
 
 pub fn main(init: std.process.Init) !void {
     var chip8 = Chip8.new();
     try chip8.loadROM(init.io, "roms/Paddles.ch8");
+    try chip8.executeOpcode(0x6005);
+    try chip8.executeOpcode(0x610A);
+    try chip8.executeOpcode(0x6AFF);
+    try chip8.executeOpcode(0x6F42);
+
+    std.debug.print("{x}\n", .{chip8.v[0]});
+    std.debug.print("{x}\n", .{chip8.v[1]});
+    std.debug.print("{x}\n", .{chip8.v[0xA]});
+    std.debug.print("{x}\n", .{chip8.v[0xF]});
 }
