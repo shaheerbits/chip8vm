@@ -36,6 +36,14 @@ const Nibbles = struct {
     n1: u4,
     n2: u4,
     n3: u4,
+
+    pub fn getNn(self: *const Nibbles) u8 {
+        return @as(u8, self.n2) << 4 | self.n3;
+    }
+
+    pub fn getNnn(self: *const Nibbles) u16 {
+        return @as(u16, self.n1) << 8 | self.getNn();
+    }
 };
 
 /// Chip8 main struct
@@ -116,10 +124,24 @@ const Chip8 = struct {
 
     pub fn executeOpcode(self: *Chip8, opcode: u16) !void {
         const nibbles = Chip8.decodeOpcode(opcode);
+        const nn = nibbles.getNn();
+        const nnn = nibbles.getNnn();
 
         switch (nibbles.n0) {
             0x6 => {
-                self.v[nibbles.n1] = (nibbles.n2 << 4) | nibbles.n3;
+                self.v[nibbles.n1] = nn;
+            },
+            0x7 => {
+                self.v[nibbles.n1] +%= nn;
+            },
+            0xA => {
+                self.i = nnn;
+            },
+            0x1 => {
+                self.pc = nnn;
+            },
+            0x3, 0x4 => {
+                if ((self.v[nibbles.n1] == nn) == (nibbles.n0 == 0x3)) self.pc += 2;
             },
             else => {
                 return error.UnknownOpcode;
@@ -131,13 +153,11 @@ const Chip8 = struct {
 pub fn main(init: std.process.Init) !void {
     var chip8 = Chip8.new();
     try chip8.loadROM(init.io, "roms/Paddles.ch8");
-    try chip8.executeOpcode(0x6005);
-    try chip8.executeOpcode(0x610A);
-    try chip8.executeOpcode(0x6AFF);
-    try chip8.executeOpcode(0x6F42);
 
-    std.debug.print("{x}\n", .{chip8.v[0]});
-    std.debug.print("{x}\n", .{chip8.v[1]});
-    std.debug.print("{x}\n", .{chip8.v[0xA]});
-    std.debug.print("{x}\n", .{chip8.v[0xF]});
+    std.debug.print("PC: {x}\n", .{chip8.pc});
+
+    chip8.v[1] = 0x55;
+    try chip8.executeOpcode(0x4155);
+
+    std.debug.print("PC: {x}\n", .{chip8.pc});
 }
