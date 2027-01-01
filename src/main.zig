@@ -2,6 +2,8 @@ const std = @import("std");
 const Io = std.Io;
 const Dir = Io.Dir;
 
+const testing = std.testing;
+
 // Chip8 Constants
 const mem_size = 4096;
 const register_count = 16;
@@ -143,6 +145,38 @@ const Chip8 = struct {
             0x3, 0x4 => {
                 if ((self.v[nibbles.n1] == nn) == (nibbles.n0 == 0x3)) self.pc += 2;
             },
+            0x5, 0x9 => {
+                if (nibbles.n3 != 0) return error.UnknownOpcode;
+                if ((self.v[nibbles.n1] == self.v[nibbles.n2]) == (nibbles.n0 == 0x5)) self.pc += 2;
+            },
+            0x2 => {
+                if (self.sp >= stack_depth) return error.StackOverflow;
+                self.stack[self.sp] = self.pc;
+                self.sp += 1;
+                self.pc = nnn;
+            },
+            0x0 => {
+                if (opcode == 0x00EE) {
+                    if (self.sp == 0) return error.StackUnderflow;
+                    self.sp -= 1;
+                    self.pc = self.stack[self.sp];
+                } else {
+                    return error.UnknownOpcode;
+                }
+            },
+            0x8 => {
+                switch (nibbles.n3) {
+                    0 => {
+                        self.v[nibbles.n1] = self.v[nibbles.n2];
+                    },
+                    1 => {
+                        self.v[nibbles.n1] |= self.v[nibbles.n2];
+                    },
+                    else => {
+                        return error.UnknownOpcode;
+                    },
+                }
+            },
             else => {
                 return error.UnknownOpcode;
             },
@@ -150,14 +184,20 @@ const Chip8 = struct {
     }
 };
 
-pub fn main(init: std.process.Init) !void {
+test "opcode execute" {
     var chip8 = Chip8.new();
-    try chip8.loadROM(init.io, "roms/Paddles.ch8");
+    try chip8.loadROM(testing.io, "roms/Paddles.ch8");
 
-    std.debug.print("PC: {x}\n", .{chip8.pc});
+    try testing.expectEqual(chip8.pc, 0x200);
 
-    chip8.v[1] = 0x55;
-    try chip8.executeOpcode(0x4155);
+    chip8.v[0] = 0b1010;
+    chip8.v[1] = 0b1100;
 
-    std.debug.print("PC: {x}\n", .{chip8.pc});
+    chip8.pc += 2;
+    try chip8.executeOpcode(0x8011);
+
+    try testing.expectEqual(chip8.v[0], 0b1110);
+
+    chip8.pc += 2;
+    try testing.expectError(error.UnknownOpcode, chip8.executeOpcode(0x812B));
 }
